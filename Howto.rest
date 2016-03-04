@@ -1,0 +1,151 @@
+<p>This example is an extension of the <a href="http://www.mathworks.com/help/robotics/examples.html">Mathworks ROS examples</a> and the<a href="http://wiki.ros.org/Robots/Husky"> Husky ROS simulation tutorials</a>. In this example we will...</p>
+<ul>
+  <li>Use the &lt;remap&gt; XML tag to interface the published Husky odometry with the existing Simulink control example.</li>
+  <li>Adapt the Simulink control example to interface with the "twist_mux" node which passes velocity commands to the Husky.</li>
+  <li>Write equivalent controllers in MATLAB and Python for comparison/contrast.</li>
+</ul>
+<h4>Example Environment</h4>
+<p>This example uses the <ac:link>
+    <ri:page ri:content-title="DevEnv: Ubuntu14, ROS Indigo, MATLAB 2105b" ri:space-key="RC"/>
+    <ac:plain-text-link-body><![CDATA[Ubuntu 14, ROS Indigo,  MATLAB 2015b ]]></ac:plain-text-link-body>
+  </ac:link>environment.</p>
+<h4>Starting Point<ac:image ac:width="500">
+    <ri:attachment ri:filename="rosgraph-turtlebotcontrol-annote-mr.png"/>
+  </ac:image>
+</h4>
+<p>To get started you will want to review this examples/tutorials that we will be extending:</p>
+<ul>
+  <li>The Mathworks example <a href="http://www.mathworks.com/help/robotics/examples/feedback-control-of-a-ros-enabled-robot.html" style="text-decoration: underline;">
+      <span style="text-decoration: underline;">Feedback Control of a ROS-enabled Robot</span>
+    </a>.  This example shows how to use Simulink to control a virtual turtlebot in the Gazebo simulation environment.  We'll use this Simulink controller as the basis for our Husky controller.</li>
+  <li>The Husky ROS example <a href="http://wiki.ros.org/husky_control/Tutorials/Interfacing%20with%20Husky">Interfacing with Husky</a>.  This tutorial will make sure you have the appropriate husky-specific ROS packages installed.  You should be able to use rviz to drive your Husky around and see the results in Gazebo.</li>
+</ul>
+<h2>Instructions</h2>
+<h3>Adapting Simulink Model for the Husky</h3>
+<p>The <a href="http://www.mathworks.com/help/robotics/examples/feedback-control-of-a-ros-enabled-robot.html">Feedback Control of a ROS-enabled Robot </a>example illustrates how to use ROS subscription and publishing to close-the-loop for a simulated robot.  Our first tasks is to make the necessary changes to allow this same Simulink model to interact with our Husky simulation.  There are two communication issues</p>
+<ol>
+  <li>The Simulink model from the example subscribes to the "/odom" topic for odometry messages, but the Husky publishes these messages on the "/odometry/filtered" topic.  We'll adapt the Husky implementation using the <a href="http://wiki.ros.org/roslaunch/XML/remap">&lt;remap&gt; tag</a> in the launch file.</li>
+  <li>The Simulink model from the example publishes velocity commands to the "/mobile_base/commands/velocity" topic, but the Husky uses the twist_mux node to arbitrate various velocity command inputs and publish a final velocity command on the "husky_velocity_controller/cmd_vel" topic.  </li>
+</ol>
+<p>This image shows a subset of the rqt_graph plot from running the turtlebot Simulink control example.  The feedback loop is highlighted: The Simulink node receives position updates on the /odom topic and then published velcoity commands on the /mobile_base/commands/velocity topic.  </p>
+<p>
+  <ac:image ac:align="center" ac:width="500">
+    <ri:attachment ri:filename="rosgraph-turtlebotcontrol-annote-mr.png"/>
+  </ac:image>
+</p>
+<h4>Remapping Husky Odometry.</h4>
+<p>In the <a href="http://wiki.ros.org/husky_gazebo/Tutorials/Simulating%20Husky">standalone Husky tutorial</a> you launched the simulation using a command similar to...</p>
+<blockquote>
+  <pre>roslaunch husky_gazebo husky_empty_world.launch</pre>
+</blockquote>
+<p>If you examine this launch file (husky_empty_world.launch) you will see that it sources a bunch of other XML files which in turn use another level of XML launch files.  Untangling this hierarchy can be a bit tedious and makes it difficult to customize.  In the source code for our example we've flattened this launch file (huskycontrol.launch) considerably so that all the steps are more exposed.  You should read through the launch file (see source code)- you may be surprised at how many things are done.</p>
+<p>In the huskycontrol.launch file you see a snippet like this...</p>
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">xml</ac:parameter>
+  <ac:plain-text-body><![CDATA[<!-- Here we use remap to change the publication topic for the odometry -->
+<node pkg="robot_localization" type="ekf_localization_node" name="ekf_localization">
+  <rosparam command="load" file="$(find husky_control)/config/localization.yaml" />
+  <remap from="odometry/filtered" to="odom" />
+</node>]]></ac:plain-text-body>
+</ac:structured-macro>
+<p>The &lt;remap&gt; tag is the part we use to adapt our Husky simulation.  By remapping the publications of the ekf_localization node we force the messages to appear on the /odom topic.  This is what our Simulink model expects and is the input to our control algorithm.</p>
+<h4>Husky Velocity Inputs</h4>
+<p>The second step is to change the output of our Simulink model to be able to talk to the simulated Husky robot. This image shows a subset of the rqt_graph generated by running the standalone Husky tutorial.  Here I used the rviz and the twist_marker_server to  provide open-loop velocity commands to the Husky.</p>
+<p>
+  <ac:image ac:align="center" ac:width="500">
+    <ri:attachment ri:filename="rosgraph-husky-openloop.png"/>
+  </ac:image>
+</p>
+<p>What you see is that the twist_mux node subscribes to the geometry_msgs/Twist messages on the /twist_marker_server/cmd_vel topic and publishes geometry_msgs/Twist messages to the /husky_velocity_controller/cmd_vel topic which go to the husky_velocity_controller node.  The <a href="http://wiki.ros.org/twist_mux">twist_mux package</a> is well documented.</p>
+<p>In the launch file we can find that the twist_mux node is called with a configuration file parameter.  That snippet of the huskycontrol.launch file looks like...</p>
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">xml</ac:parameter>
+  <ac:plain-text-body><![CDATA[<node pkg="twist_mux" type="twist_mux" name="twist_mux">
+  <rosparam command="load" file="$(find husky_control)/config/twist_mux.yaml" />
+  <remap from="cmd_vel_out" to="husky_velocity_controller/cmd_vel"/>
+</node>]]></ac:plain-text-body>
+</ac:structured-macro>
+<p>The configuration file for the twist_mux node, twist_mux.yaml, starts with something like this...</p>
+<ac:structured-macro ac:name="code">
+  <ac:parameter ac:name="language">xml</ac:parameter>
+  <ac:plain-text-body><![CDATA[topics:
+- name    : joy
+  topic   : joy_teleop/cmd_vel
+  timeout : 0.5
+  priority: 10
+- name    : interactive_marker
+  topic   : twist_marker_server/cmd_vel
+  timeout : 0.5
+  priority: 8
+- name    : autonomy
+  topic   : platform_control/cmd_vel
+  timeout : 0.5
+  priority: 2
+- name    : external
+  topic   : cmd_vel
+  timeout : 0.5
+  priority: 1]]></ac:plain-text-body>
+</ac:structured-macro>
+<p>This shows us what topics we can publish to and their relative priority.  For this example we'll publish to the "cmd_vel" topic which has the lowest priority.  To accomplish this we open the Simulink subsystem that does the publishing and change the topic of the ROS Publish bock to "/cmd_vel" so that it looks like this...</p>
+<p>
+  <ac:image ac:align="center" ac:width="500">
+    <ri:attachment ri:filename="nre_huskycontrol_CmdVelPublisher.png"/>
+  </ac:image>
+</p>
+<h4>Implementation</h4>
+<p>This has all been done for you as a working example and is available for download as a catkin ROS package called nre_huskycontrol.  You can browse the source at <a href="http://bbingham.browse.cloudforge.com/cgi-bin/nre_huskycontrol/">http://bbingham.browse.cloudforge.com/cgi-bin/nre_huskycontrol/</a> or you can use subversion to checkout a working copy from <a href="https://bbingham.svn.cloudforge.com/nre_huskycontrol">https://bbingham.svn.cloudforge.com/nre_huskycontrol</a>.  All you should need to make this example work is the huskycontrol.launch script and the nre_huskycontrol.slx Simulink model. </p>
+<p>You should  be able to use roslaunch to run the launch file.  This will start the Gazebo-simulated Husky, the associated nodes and some debugging tools.   Now load the Simulink model using MATLAB.  Running the Simulink model should drive the simulated Husky to a given point.</p>
+<h2>MATLAB Implementation</h2>
+<p>Notes go here</p>
+<ac:structured-macro ac:name="code">
+  <ac:plain-text-body><![CDATA[% Necessary if not already done
+%rosinit('127.0.0.1')
+% Set waypoint for Husky to drive to
+goal = [8,8];  % Goal position in x/y
+% Setup publisher
+cmdpub = rospublisher('/cmd_vel');
+cmdmsg = rosmessage('geometry_msgs/Twist');
+% Setup subscription - which implemets our controller.
+% We pass the publisher, the message to publish and the goal as 
+% additional parameters to the callback function.
+odomsub = rossubscriber('/odom',{@huskyOdomCallback,cmdpub,cmdmsg,goal});]]></ac:plain-text-body>
+</ac:structured-macro>
+<p> </p>
+<p> </p>
+<ac:structured-macro ac:name="code">
+  <ac:plain-text-body><![CDATA[function huskyOdomCallback(~,message,pub,msg,goal)
+% Implementation of proportional position control 
+% For comparison to Simulink implementation
+% Tunable parameters
+wgain = 5; % Gain for the angular velocity [rad/s / rad]
+vconst = 1; % Linear velocity when far away [m/s]
+distThresh = 0.5; % Distance treshold [m]
+% Generate a simplified pose
+pos = message.Pose.Pose;
+quat = pos.Orientation;
+% From quaternion to Euler
+angles = quat2eul([quat.W quat.X quat.Y quat.Z]);
+theta = angles(1);
+pose = [pos.Position.X, pos.Position.Y, theta];  % X, Y, Theta 
+% Proportional Controller
+v = 0; % default linear velocity
+w = 0; % default angluar velocity
+distance = sqrt((pose(1)-goal(1))^2+(pose(2)-goal(2))^2);
+if (distance > distThresh)
+    v = vconst;
+    desireYaw = atan2(goal(2)-pose(2),goal(1)-pose(1));
+    u = desireYaw-theta;
+    bound = atan2(sin(u),cos(u));
+    w = min(0.5 , max(-0.5, wgain*bound));
+end
+% Publish
+msg.Linear.X = v;
+msg.Angular.Z = w;
+send(pub,msg);
+fprintf('huskyOdomCallback: x=%4.1f,y=%4.1f dist=%4.2f, cmd.v=%4.2f, cmd.w=%4.2f\n', ...
+    pose(1),pose(2),distance, v, w);
+end]]></ac:plain-text-body>
+</ac:structured-macro>
+<p> </p>
+<p> </p>
+<p> </p>
